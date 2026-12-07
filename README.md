@@ -496,6 +496,13 @@ npm run scan        # checks the repo and its history for secrets
 npm run deploy
 ```
 
+### Deploys
+
+This Worker is deployed by Cloudflare **Workers Builds**, which is linked to this repo's `main`
+branch. Every merge to `main` runs `npm run deploy` on Cloudflare, with no GitHub Actions. The new
+Worker and its `box/` files take effect on the next turn. A change to `template/Dockerfile`
+still needs `npm run template:build`, run by hand.
+
 ## License
 
 MIT
