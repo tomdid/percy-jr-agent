@@ -31,7 +31,7 @@
   // Routines, channel settings and the transcript index. `npm run setup` creates the database,
   // writes its id here, and applies the SQL files in migrations/.
   "d1_databases": [
-    { "binding": "DB", "database_name": "slack-agent", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "slack-agent", "database_id": "9f3c82e8-a8c2-4350-91e2-c2d4a5ff3caf", "migrations_dir": "migrations" }
   ],
 
   // Every turn's Claude transcript, copied out of the sandbox after the turn. Kept forever: the
@@ -57,7 +57,7 @@
     "IDLE_PAUSE_MINUTES": "5",
     // The bot's memory: a private GitHub repo, owner/name, with the GitHub App installed on it.
     // One folder per Slack channel (src/memory.ts). `npm run setup` sets this for you.
-    "MEMORY_REPO": "",
+    "MEMORY_REPO": "tomdid/tommy-bot-memory",
     // The web UI (/ui) sits on its own host behind Cloudflare Access, and the Worker checks Access's
     // JWT too. UI_HOST is that host (the custom domain in "routes"); then your Zero Trust team domain
     // (for example myteam.cloudflareaccess.com) and the Access application's AUD tag. Any of them
@@ -67,6 +67,6 @@
     "ACCESS_AUD": "",
     // The Worker's workers.dev address. A routine made on the web UI reports back here, never to
     // UI_HOST (rule 6 in src/ui.ts). `npm run setup` writes it from the deploy output.
-    "WORKER_URL": ""
+    "WORKER_URL": "https://slack-agent.orange-lab-b143.workers.dev"
   }
 }
