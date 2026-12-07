@@ -180,3 +180,14 @@ test('an empty memory repo gets a sentence saying what to do', async () => {
   const { fetchImpl } = fakeGitHub({}, { empty: true })
   await assert.rejects(pullMemory(env, 'CHANNELA', fetchImpl), /no commits yet. Add a README/)
 })
+
+test('fetch is never called as a method, which Workers refuses with "Illegal invocation"', async () => {
+  const { fetchImpl } = fakeGitHub({ 'CHANNELA/MEMORY.md': '- a note\n' })
+  const strictFetch = function (this: unknown, input: string, init?: RequestInit) {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation')
+    return fetchImpl(input, init)
+  } as typeof fetch
+  assert.equal((await pullMemory(env, 'CHANNELA', strictFetch)).length, 1)
+  const who = { channel: 'CHANNELA', threadTs: '1.0', turnId: 't1' }
+  assert.ok(await pushMemory(env, who, { base: {}, changes: [{ path: 'x.md', content: 'x\n' }] }, strictFetch))
+})

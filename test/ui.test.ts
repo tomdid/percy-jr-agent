@@ -189,7 +189,8 @@ test('rule 6: a routine made on the UI reports to WORKER_URL, never to the Acces
   const create = routes.slice(routes.indexOf("a.action === 'create'"), routes.indexOf("a.action === 'update'"))
   assert.match(create, /workerOrigin\(env\)/)
   assert.doesNotMatch(create, /url\.origin/)
-  assert.match(readFileSync(join(root, 'wrangler.jsonc'), 'utf8'), /"WORKER_URL":\s*""/)
+  // Empty in the starter; this deployment commits its own workers.dev address (Workers Builds deploys from git).
+  assert.match(readFileSync(join(root, 'wrangler.jsonc'), 'utf8'), /"WORKER_URL":\s*"(https:\/\/[^"\/]+\.workers\.dev)?"/)
 })
 
 test('rule 5: a HEAD on workers.dev /ui is redirected like a GET (SETUP step 7 checks it with curl -I)', () => {
