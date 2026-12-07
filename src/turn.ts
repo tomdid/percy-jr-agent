@@ -3,10 +3,10 @@ import { channelSecretsForTurn } from './channel-store.ts'
 import { claudeAuth, maxTurnMs, type Env } from './env.ts'
 import { manifestFor } from './files.ts'
 import { githubMissing, mintTurnToken } from './github.ts'
-import { buildPrompt, sessionIdFor } from './prompt.ts'
+import { buildPrompt, channelTopic, sessionIdFor } from './prompt.ts'
 import { modelId } from './models.ts'
 import { launchTurn } from './sandbox.ts'
-import { deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
+import { channelInfo, deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
 import { followUrl, statusBlocks, statusLine } from './status.ts'
 import { threadStub } from './thread-state.ts'
 import { uiOrigin } from './ui.ts'
@@ -72,6 +72,9 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
     // A database error is retried like any other; a missing key only costs the turn its secrets.
     const secrets = await channelSecretsForTurn(env, channel)
 
+    // The channel's topic names its repo, read fresh every turn so a changed topic counts at once.
+    // channelInfo answers null when Slack will not say; then the prompt simply has no topic.
+    const topic = channelTopic(await channelInfo(env, channel))
     const history = turn.firstTurn ? await threadHistory(env, channel, threadTs, turn.messages[0].ts) : { messages: [], leftOut: 0 }
     const prompt =
       buildPrompt({
@@ -79,6 +82,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
         history: history.messages,
         historyLeftOut: history.leftOut,
         githubEnabled: Boolean(githubToken),
+        channelTopic: topic,
       }) +
       githubNote +
       (secrets.note ? `\n${secrets.note}` : '')
