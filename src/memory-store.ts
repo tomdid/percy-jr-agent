@@ -20,14 +20,18 @@ const PUSH_ATTEMPTS = 3
 interface Repo {
   api: string
   headers: Record<string, string>
-  fetch: typeof fetch
+  /**
+   * Wraps the given fetch so that `repo.fetch(...)` never calls it as a method of `repo`. Workers'
+   * own fetch throws "Illegal invocation" when `this` is anything but the global scope.
+   */
+  fetch: (input: string, init?: RequestInit) => Promise<Response>
 }
 
 async function openRepo(env: Env, fetchImpl: typeof fetch): Promise<Repo> {
   const repo = parseRepo(env.MEMORY_REPO)
   if (!repo) throw new Error('MEMORY_REPO is not set to owner/name')
   const token = await mintInstallationToken(env, fetchImpl, { permissions: { ...MEMORY_PERMISSIONS }, repositories: [repo.name] })
-  return { api: `https://api.github.com/repos/${repo.owner}/${repo.name}`, headers: githubHeaders(token), fetch: fetchImpl }
+  return { api: `https://api.github.com/repos/${repo.owner}/${repo.name}`, headers: githubHeaders(token), fetch: (input, init) => fetchImpl(input, init) }
 }
 
 async function gh<T>(repo: Repo, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
