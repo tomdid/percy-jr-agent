@@ -1,5 +1,7 @@
 # The sandbox image. `npm run template:build` turns this into a template on E2B or Impello.
 #
+# A merge that changes this folder rebuilds the template (scripts/build-template-if-changed.mjs).
+#
 # Keep it small: every tool here is in every thread's sandbox. Claude can `sudo apt-get install`
 # anything else it needs during a turn.
 #

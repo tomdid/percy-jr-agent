@@ -11,6 +11,7 @@
   "scripts": {
     "setup": "node --experimental-strip-types --no-warnings scripts/setup.mjs",
     "template:build": "node --experimental-strip-types --no-warnings scripts/build-template.ts",
+    "template:build:changed": "node scripts/build-template-if-changed.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
