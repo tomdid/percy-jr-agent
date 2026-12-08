@@ -10,6 +10,16 @@
 //   node ~/.agent/tools.mjs code-channel create "<name>" | post <C…> "<text>" | status <C…> <status>
 //   node ~/.agent/tools.mjs code-channel view <C…> <file> [--type html|diff|block_kit] [--name "Tab"] [--key k]
 //   node ~/.agent/tools.mjs code-channel archive <C…> | summary "<text>"
+//   node ~/.agent/tools.mjs browser screenshot <url> [--out f.png] [--full-page] [--size 1280x800] [--click "Text"] [--script f.mjs]
+//   node ~/.agent/tools.mjs browser record <url> [--seconds 7] [--scroll] [--out f.mp4] [--size 1280x800] [--click "Text"] [--script f.mjs]
+//   node ~/.agent/tools.mjs pr-image <png/jpg/gif> [--repo owner/repo]
+//
+// browser drives the headless Chromium that template/Dockerfile installs with Playwright. It runs
+// in the sandbox only: no Worker call and no token. record keeps only what happens after the page
+// has loaded and writes an H.264 mp4, which Slack plays inline.
+//
+// pr-image commits an image to the repo's `pr-media` branch (made on first use, never merged) and
+// prints the Markdown that shows it in a PR description. It needs GitHub to be on for the turn.
 //
 // code-channel drives a Slack code channel (beta). There is no delete. A turn inside a code channel
 // cannot open another one. If Slack says the feature is off, the thread is told once and the
@@ -48,6 +58,9 @@ export const USAGE = [
   '  node ~/.agent/tools.mjs code-channel status <channel id> processing|active|suspended',
   '  node ~/.agent/tools.mjs code-channel archive <channel id>',
   '  node ~/.agent/tools.mjs code-channel summary "<text>"',
+  '  node ~/.agent/tools.mjs browser screenshot <url> [--out file.png] [--full-page] [--size 1280x800] [--click "Text"] [--wait ms] [--script file.mjs]',
+  `  node ~/.agent/tools.mjs browser record <url> [--seconds 7] [--scroll] [--out file.mp4] [--size 1280x800] [--click "Text"] [--wait ms] [--script file.mjs]`,
+  '  node ~/.agent/tools.mjs pr-image <image file> [--repo owner/repo]',
 ].join('\n')
 
 const CODE_ACTIONS = ['create', 'post', 'view', 'status', 'archive', 'summary']
@@ -142,9 +155,72 @@ function parseRoutine(rest) {
   return { command: 'routine', action, id: positional[0] }
 }
 
+export const MAX_RECORD_SECONDS = 120
+const BROWSER_FLAGS = { '--out': 'out', '--size': 'size', '--click': 'click', '--wait': 'wait', '--script': 'script', '--seconds': 'seconds' }
+
+/** `browser screenshot|record <url> ...`. Runs in the sandbox; nothing here reaches the Worker. */
+function parseBrowser(rest) {
+  const [action, ...args] = rest
+  if (action !== 'screenshot' && action !== 'record') return { error: 'browser needs an action: screenshot or record' }
+  const out = { command: 'browser', action }
+  const positional = []
+  for (let i = 0; i < args.length; i++) {
+    const name = BROWSER_FLAGS[args[i]]
+    if (name) {
+      if (i + 1 >= args.length) return { error: `${args[i]} needs a value` }
+      out[name] = args[++i]
+    } else if (args[i] === '--full-page' && action === 'screenshot') out.fullPage = true
+    else if (args[i] === '--scroll' && action === 'record') out.scroll = true
+    else if (args[i].startsWith('--')) return { error: `unknown option ${args[i]} for browser ${action}` }
+    else positional.push(args[i])
+  }
+  if (positional.length !== 1) return { error: `browser ${action} takes one URL` }
+  let url
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(positional[0]) ? positional[0] : `https://${positional[0]}`)
+  } catch {
+    return { error: `${positional[0]} is not a URL` }
+  }
+  if (!['http:', 'https:', 'file:'].includes(url.protocol)) return { error: 'the URL must be http, https or file' }
+  out.url = url.href
+  const size = /^(\d{3,4})x(\d{3,4})$/.exec(out.size ?? '1280x800')
+  if (!size) return { error: '--size is WIDTHxHEIGHT, such as 1280x800' }
+  out.width = Number(size[1])
+  out.height = Number(size[2])
+  delete out.size
+  out.wait = out.wait === undefined ? 1000 : Number(out.wait)
+  if (!Number.isInteger(out.wait) || out.wait < 0 || out.wait > 60000) return { error: '--wait is milliseconds, 0 to 60000' }
+  if (action === 'screenshot') {
+    if (out.seconds !== undefined) return { error: 'browser screenshot takes no --seconds' }
+    out.out ??= 'screenshot.png'
+  } else {
+    out.seconds = out.seconds === undefined ? 7 : Number(out.seconds)
+    if (!(out.seconds > 0 && out.seconds <= MAX_RECORD_SECONDS)) return { error: `--seconds is more than 0 and at most ${MAX_RECORD_SECONDS}` }
+    if (out.scroll && out.script) return { error: 'use --scroll or --script, not both; a script can scroll itself' }
+    out.out ??= 'recording.mp4'
+  }
+  return out
+}
+
 /** Reads the command line. Returns the command, or `{ error }` with what is wrong. */
 export function parseArgs(argv) {
   const [command, ...rest] = argv
+  if (command === 'browser') return parseBrowser(rest)
+  if (command === 'pr-image') {
+    const positional = []
+    let repo
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--repo') {
+        if (i + 1 >= rest.length) return { error: '--repo needs a value' }
+        repo = rest[++i]
+      } else if (rest[i].startsWith('--')) return { error: `unknown option ${rest[i]} for pr-image` }
+      else positional.push(rest[i])
+    }
+    if (positional.length !== 1) return { error: 'pr-image takes one image file' }
+    if (!/\.(png|jpe?g|gif|webp)$/i.test(positional[0])) return { error: 'pr-image takes a .png, .jpg, .gif or .webp; post videos to Slack and link them' }
+    if (repo !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: '--repo is owner/repo' }
+    return { command, path: positional[0], ...(repo ? { repo } : {}) }
+  }
   if (command === 'routine') return parseRoutine(rest)
   if (command === 'code-channel') return parseCodeChannel(rest)
   if (command === 'follow-pr' || command === 'unfollow-pr') {
@@ -189,6 +265,8 @@ export function parseArgs(argv) {
 
 /** Runs one parsed command against the Worker. Returns what to print; throws with the reason. */
 export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
+  if (cmd.command === 'browser') return runBrowser(cmd)
+  if (cmd.command === 'pr-image') return prImage(cmd, { env, fetchImpl })
   if (!env.AGENT_API_URL || !env.AGENT_TOOLS_TOKEN || !env.TURN_ID) {
     throw new Error('these tools only work inside a turn (AGENT_API_URL, AGENT_TOOLS_TOKEN and TURN_ID are not set)')
   }
@@ -330,6 +408,180 @@ export function codeChannelLine(action, out) {
   if (action === 'status') return `Set ${ch} to ${out.status}.`
   if (action === 'archive') return `Closed and archived ${ch}.`
   return `Posted the summary in the thread this channel was opened from.`
+}
+
+// ---- browser: headless Chromium through Playwright, all inside the sandbox ----
+
+/** Playwright from the project, or the copy template/Dockerfile installs globally. */
+async function loadPlaywright() {
+  try {
+    return await import('playwright')
+  } catch {}
+  const { createRequire } = await import('node:module')
+  for (const dir of ['/usr/local/lib/node_modules/', '/usr/lib/node_modules/']) {
+    try {
+      return createRequire(dir)('playwright')
+    } catch {}
+  }
+  throw new Error(
+    'Playwright is not installed in this sandbox (the template predates it). Install it for this thread: ' +
+      'sudo npm i -g --prefix /usr/local playwright && sudo PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright playwright install --with-deps --only-shell chromium ' +
+      '&& sudo apt-get install -y ffmpeg, then run this again with PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright',
+  )
+}
+
+/** A user script: `export default async ({ page, context }) => { ... }`, run after the page loads. */
+async function loadScript(path) {
+  const { resolve } = await import('node:path')
+  const { pathToFileURL } = await import('node:url')
+  const mod = await import(pathToFileURL(resolve(path)).href)
+  if (typeof mod.default !== 'function') throw new Error(`${path} must export default async ({ page, context }) => { ... }`)
+  return mod.default
+}
+
+async function openPage(context, cmd) {
+  const page = await context.newPage()
+  // networkidle can wait forever on a busy page; carry on once the page has loaded.
+  await page.goto(cmd.url, { waitUntil: 'load', timeout: 60000 })
+  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {})
+  if (cmd.click) {
+    const clicked = await page.getByRole('button', { name: cmd.click }).first().click({ timeout: 5000 }).then(() => true, () => false)
+      || await page.getByText(cmd.click, { exact: true }).first().click({ timeout: 3000 }).then(() => true, () => false)
+    if (!clicked) console.error(`note: found nothing to click for "${cmd.click}"; carrying on`)
+  }
+  if (cmd.wait) await page.waitForTimeout(cmd.wait)
+  return page
+}
+
+/** Scrolls from top to bottom evenly over `ms`, the way a person reads down a page. */
+async function smoothScroll(page, ms) {
+  const start = Date.now()
+  const end = await page.evaluate(() => Math.max(0, document.documentElement.scrollHeight - innerHeight))
+  while (Date.now() - start < ms) {
+    const t = Math.min(1, (Date.now() - start) / ms)
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(end * t))
+    await page.waitForTimeout(16)
+  }
+  await page.evaluate((y) => window.scrollTo(0, y), end)
+}
+
+function human(bytes) {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
+}
+
+async function runBrowser(cmd) {
+  const { mkdtempSync, rmSync, mkdirSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { dirname, join, resolve } = await import('node:path')
+  const { execFileSync } = await import('node:child_process')
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??= '/opt/ms-playwright'
+  const { chromium } = await loadPlaywright()
+  const script = cmd.script ? await loadScript(cmd.script) : null
+  const out = resolve(cmd.out)
+  mkdirSync(dirname(out), { recursive: true })
+  const viewport = { width: cmd.width, height: cmd.height }
+  const browser = await chromium.launch()
+  try {
+    if (cmd.action === 'screenshot') {
+      const context = await browser.newContext({ viewport })
+      const page = await openPage(context, cmd)
+      if (script) await script({ page, context })
+      await page.screenshot({ path: out, fullPage: Boolean(cmd.fullPage) })
+      await context.close()
+      return `Saved ${out} (${human(statSync(out).size)}, ${cmd.width}x${cmd.height}${cmd.fullPage ? ', full page' : ''}). Post it with: node ~/.agent/tools.mjs upload ${cmd.out}`
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), 'rec-'))
+    try {
+      const context = await browser.newContext({ viewport, recordVideo: { dir, size: viewport } })
+      const opened = Date.now()
+      const page = await openPage(context, cmd)
+      // The video starts when the page opens; skip the blank page and the loading. Its clock starts
+      // a little after ours, so the cut is early and the hold below makes sure the start is kept.
+      const skip = Math.max(0, (Date.now() - opened) / 1000 - 0.3)
+      const hold = Math.min(1000, cmd.seconds * 100)
+      await page.waitForTimeout(hold)
+      if (script) await script({ page, context })
+      else if (cmd.scroll) await smoothScroll(page, cmd.seconds * 1000 - hold)
+      else await page.waitForTimeout(cmd.seconds * 1000 - hold)
+      await page.waitForTimeout(400)
+      const video = page.video()
+      await context.close()
+      const raw = await video.path()
+      // H.264 at CRF 20 keeps text sharp; yuv420p and faststart make it play in Slack and browsers.
+      execFileSync('ffmpeg', [
+        '-loglevel', 'error', '-y', '-ss', skip.toFixed(2), '-i', raw,
+        ...(script ? [] : ['-t', String(cmd.seconds + 0.4)]),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', out,
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out]).toString().trim())
+    const size = statSync(out).size
+    return [
+      `Saved ${out} (${seconds.toFixed(1)} s, ${human(size)}, ${cmd.width}x${cmd.height} H.264).`,
+      size > 50 * 1024 * 1024
+        ? 'WARNING: it is over the 50 MB upload limit. Record fewer seconds or a smaller --size.'
+        : `Post it with: node ~/.agent/tools.mjs upload ${cmd.out} --title "..." and link that Slack file in a PR; GitHub cannot take a video by API.`,
+    ].join(' ')
+  } finally {
+    await browser.close()
+  }
+}
+
+// ---- pr-image: an image in the repo's pr-media branch, for a PR description ----
+
+export const PR_MEDIA_BRANCH = 'pr-media'
+
+/** The repo of the git checkout in the current folder, as owner/repo. */
+async function currentRepo() {
+  const { execFileSync } = await import('node:child_process')
+  let remote = ''
+  try {
+    remote = execFileSync('git', ['remote', 'get-url', 'origin'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  } catch {}
+  const m = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(remote)
+  if (!m) throw new Error('pr-image needs --repo owner/repo outside a clone of a GitHub repo')
+  return m[1]
+}
+
+async function prImage(cmd, { env, fetchImpl }) {
+  if (!env.GH_TOKEN) throw new Error('pr-image needs GitHub to be on for this turn (GH_TOKEN is not set)')
+  const repo = cmd.repo ?? (await currentRepo())
+  const api = (path, init = {}) =>
+    fetchImpl(`https://api.github.com/repos/${repo}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'slack-agent', ...(init.body ? { 'content-type': 'application/json' } : {}) },
+    })
+  const json = async (res, what) => {
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(`GitHub refused to ${what}: ${res.status} ${body.message ?? ''}`.trim())
+    return body
+  }
+  const name = basename(cmd.path).replace(/[^\w.-]+/g, '-')
+  const path = `${new Date().toISOString().slice(0, 10)}/${Math.random().toString(36).slice(2, 8)}-${name}`
+  const blob = await json(await api('/git/blobs', { method: 'POST', body: JSON.stringify({ content: readFileSync(cmd.path).toString('base64'), encoding: 'base64' }) }), 'store the image')
+
+  const ref = await api(`/git/ref/heads/${PR_MEDIA_BRANCH}`)
+  let parent = null
+  if (ref.ok) parent = (await ref.json()).object.sha
+  else if (ref.status !== 404) await json(ref, `read the ${PR_MEDIA_BRANCH} branch`)
+  const baseTree = parent ? (await json(await api(`/git/commits/${parent}`), 'read the branch')).tree.sha : undefined
+  const tree = await json(
+    await api('/git/trees', { method: 'POST', body: JSON.stringify({ ...(baseTree ? { base_tree: baseTree } : {}), tree: [{ path, mode: '100644', type: 'blob', sha: blob.sha }] }) }),
+    'make a tree',
+  )
+  const commit = await json(
+    await api('/git/commits', { method: 'POST', body: JSON.stringify({ message: `PR media: ${path}`, tree: tree.sha, parents: parent ? [parent] : [] }) }),
+    'commit the image',
+  )
+  if (parent) await json(await api(`/git/refs/heads/${PR_MEDIA_BRANCH}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) }), 'move the branch')
+  else await json(await api('/git/refs', { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${PR_MEDIA_BRANCH}`, sha: commit.sha }) }), `make the ${PR_MEDIA_BRANCH} branch`)
+
+  // A commit sha, not the branch name, so the link keeps working whatever happens to the branch.
+  const url = `https://github.com/${repo}/raw/${commit.sha}/${path}`
+  return [`Stored ${name} in ${repo}@${PR_MEDIA_BRANCH}. Put this in the PR description:`, '', `![${name}](${url})`].join('\n')
 }
 
 async function answer(res, parsed) {

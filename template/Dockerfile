@@ -19,6 +19,16 @@ RUN apt-get update \
 # PATH and still report success.
 RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code@latest
 
+# A headless browser for screenshots and screen recordings (`tools.mjs browser`). Chromium's
+# headless shell only: no other browsers, no display. ffmpeg turns Playwright's recording into an
+# H.264 mp4 that Slack plays inline. The browser lives outside any home folder so `user` finds it.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npm install -g --prefix /usr/local playwright@1.65.2 \
+ && playwright install --with-deps --only-shell chromium \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && chmod -R a+rX /opt/ms-playwright \
+ && rm -rf /var/lib/apt/lists/*
+
 # The sandbox runs commands as `user`. Give it a home and passwordless sudo for apt.
 RUN (id -u user >/dev/null 2>&1 || useradd -m -s /bin/bash user) \
  && echo 'user ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/user \
