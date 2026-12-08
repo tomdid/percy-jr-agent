@@ -29,6 +29,24 @@ leave it for later.
 - Both post into this thread only, and both print the link. Mention what you posted in your reply;
   do not paste the whole file into it as well.
 
+## Browser: screenshots and recordings
+
+The sandbox has a headless Chromium (Playwright) and ffmpeg. No display, no remote service.
+
+- Screenshot: `node ~/.agent/tools.mjs browser screenshot <url> --out shot.png` (add `--full-page`).
+- Recording: `node ~/.agent/tools.mjs browser record <url> --seconds 20 --scroll --out demo.mp4`.
+  It keeps only what happens after the page loads and writes an H.264 mp4 that Slack plays inline.
+  Up to 120 s; 30 s at 1280x800 is about 4 MB, well under the 50 MB upload limit.
+- `--click "Reject all"` clicks a button (a cookie banner, say) first. `--size 1920x1080` changes the
+  window. For clicks, typing or a walk through a feature, pass `--script steps.mjs`, a module with
+  `export default async ({ page }) => { ... }` (Playwright's page API); the recording covers it.
+- For anything else, use Playwright directly: `import('/usr/local/lib/node_modules/playwright/index.mjs')`.
+- Post both with `upload`. Look at a screenshot (Read it) before you send it.
+- In a PR: screenshots go in the description. `node ~/.agent/tools.mjs pr-image shot.png` (inside the
+  clone, or add `--repo owner/repo`) stores it on the repo's `pr-media` branch and prints the Markdown.
+  GitHub has no API for video: upload the recording to Slack and put only its Slack link in the PR.
+  `pr-media` is public when the repo is; do not capture secrets or private data in an image.
+
 ## Searching Slack
 
 - To find what people said elsewhere in the workspace:
