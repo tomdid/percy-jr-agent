@@ -500,8 +500,19 @@ npm run deploy
 
 This Worker is deployed by Cloudflare **Workers Builds**, which is linked to this repo's `main`
 branch. Every merge to `main` runs `npm run deploy` on Cloudflare, with no GitHub Actions. The new
-Worker and its `box/` files take effect on the next turn. A change to `template/Dockerfile`
-still needs `npm run template:build`, run by hand.
+Worker and its `box/` files take effect on the next turn.
+
+A change under `template/` also rebuilds the sandbox template, when Workers Builds is set up like
+this (Workers & Pages > slack-agent > Settings > Build):
+
+- **Deploy command:** `npm run deploy && npm run template:build:changed`
+- **Variables and secrets** (the build ones, not the Worker's runtime ones): `SANDBOX_PROVIDER`
+  (`e2b`) and `SANDBOX_API_KEY` (as a secret).
+
+`scripts/build-template-if-changed.mjs` builds only when the merge changed `template/` (or when it
+cannot tell). The build takes a few minutes after the Worker deploys, so a turn in that window still
+gets the old image. `FORCE_TEMPLATE_BUILD=1` builds anyway; `npm run template:build` by hand still
+works.
 
 ## License
 
